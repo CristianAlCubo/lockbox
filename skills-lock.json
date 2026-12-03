@@ -1,0 +1,26 @@
+{
+  "skills": {
+    "github-actions-hardening": {
+      "commit": "248b8a4c2574212218cf6b219c9d8c6eca1eefca",
+      "computedHash": "ce7df8e90622480a41ffae4a81c78dbf4de3a6965cc21a91693efdf15fb3284c",
+      "skillPath": "skills/github-actions-hardening/SKILL.md",
+      "source": "github/awesome-copilot",
+      "sourceType": "github"
+    },
+    "ratatui-tui": {
+      "commit": "95e641db7d0ad397e1112255277216be58363fef",
+      "computedHash": "48d2e321346546eb8894e372a96c0237a5991ef68a064a7a159643e4c1d6af40",
+      "skillPath": "ai/skills/ratatui-tui/SKILL.md",
+      "source": "blacktop/dotfiles",
+      "sourceType": "github"
+    },
+    "rust-best-practices": {
+      "commit": "1490046f6e50c44b2658705264e7d0dbcbc64f80",
+      "computedHash": "7e12e68aa50152eb7ba9ea1f88ca5380c846ea0175f8ab6788bb79b7faf12ca0",
+      "skillPath": "skills/rust-best-practices/SKILL.md",
+      "source": "apollographql/skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
