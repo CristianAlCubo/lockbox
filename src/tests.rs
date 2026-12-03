@@ -182,11 +182,11 @@ fn clasifica_los_secretos_del_sistema() {
 #[ignore = "escribe en el llavero de la sesión"]
 fn ciclo_en_llavero_real() {
     let store = Store::open().unwrap();
-    let id = format!("llavero-test-{}", std::process::id());
+    let id = format!("lockbox-test-{}", std::process::id());
     store
         .create(
             &id,
-            &parse_attributes(&format!("llavero_test={id}")).unwrap(),
+            &parse_attributes(&format!("lockbox_test={id}")).unwrap(),
             "uno",
         )
         .unwrap();

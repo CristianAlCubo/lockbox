@@ -36,14 +36,14 @@ jobs:
       - name: Empaquetar
         run: |
           version=$(cargo pkgid | sed 's/.*[#@]//')
-          name="llavero-$version-x86_64-linux"
+          name="lockbox-$version-x86_64-linux"
           mkdir dist
-          tar -czf "dist/$name.tar.gz" -C target/release llavero
+          tar -czf "dist/$name.tar.gz" -C target/release lockbox
           (cd dist && sha256sum "$name.tar.gz" > "$name.sha256")
           echo "$version" > dist/VERSION
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: llavero
+          name: lockbox
           path: dist/
 
   release:
@@ -55,7 +55,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
-          name: llavero
+          name: lockbox
           path: dist
       - name: Publicar release
         env:

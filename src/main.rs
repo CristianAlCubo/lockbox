@@ -11,8 +11,8 @@ use std::time::Duration;
 fn main() -> anyhow::Result<()> {
     if let Some(arg) = std::env::args().nth(1) {
         match arg.as_str() {
-            "-V" | "--version" => println!("llavero {}", env!("CARGO_PKG_VERSION")),
-            _ => println!("Uso: llavero [--version | --help]\nTUI para el llavero de Linux."),
+            "-V" | "--version" => println!("lockbox {}", env!("CARGO_PKG_VERSION")),
+            _ => println!("Uso: lockbox [--version | --help]\nTUI para el llavero de Linux."),
         }
         return Ok(());
     }
