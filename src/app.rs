@@ -1,5 +1,5 @@
 //! Estado y teclado.
-use crate::store::{Entry, Store};
+use crate::store::{Entry, SCHEMA_KEY, Store, URL_KEY};
 use crate::system;
 use nucleo_matcher::pattern::{CaseMatching, Normalization, Pattern};
 use nucleo_matcher::{Config, Matcher, Utf32Str};
@@ -29,15 +29,17 @@ pub enum Mode {
     List,
     Search,
     Password(Action, Zeroizing<String>),
-    /// Campos: nombre, atributos, valor.
-    New([Zeroizing<String>; 3], usize),
-    Edit(Zeroizing<String>),
+    /// Campos: nombre, URL/IP/ID, atributos, valor.
+    New([Zeroizing<String>; 4], usize),
+    /// Campos: URL/IP/ID, atributos, valor (vacío = no cambiarlo).
+    Edit([Zeroizing<String>; 3], usize),
     ConfirmDelete,
 }
 
 pub struct App {
     pub store: Option<Store>,
     pub check: fn(&str) -> anyhow::Result<bool>,
+    pub open: fn(&str) -> anyhow::Result<()>,
     pub entries: Vec<Entry>,
     pub query: String,
     pub view: View,
@@ -57,6 +59,75 @@ pub fn parse_attributes(text: &str) -> Option<BTreeMap<String, String>> {
                 .map(|(k, v)| (k.to_string(), v.to_string()))
         })
         .collect()
+}
+
+/// Campo del formulario al que se refiere un error.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Field {
+    Url,
+    Attributes,
+}
+
+type Problem = (Field, &'static str);
+
+/// Añade la URL/IP/ID a los atributos genéricos como el atributo estándar `url`.
+/// `current` es la URL que ya tenía el secreto: se acepta tal cual aunque otro programa
+/// la haya guardado con espacios.
+fn with_url(
+    mut attrs: BTreeMap<String, String>,
+    url: &str,
+    current: Option<&str>,
+) -> Result<BTreeMap<String, String>, Problem> {
+    let url = url.trim();
+    if url.chars().any(char::is_whitespace) && current != Some(url) {
+        return Err((
+            Field::Url,
+            "La URL, IP o identificador no puede tener espacios",
+        ));
+    }
+    if !url.is_empty() {
+        if attrs.contains_key(URL_KEY) {
+            return Err((
+                Field::Attributes,
+                "«url» ya tiene su propio campo: quítalo de los atributos",
+            ));
+        }
+        attrs.insert(URL_KEY.into(), url.into());
+    }
+    Ok(attrs)
+}
+
+/// Atributos de un secreto nuevo.
+pub fn new_attributes(url: &str, text: &str) -> Result<BTreeMap<String, String>, Problem> {
+    let attrs = parse_attributes(text).ok_or((
+        Field::Attributes,
+        "Los atributos deben ser clave=valor separados por espacios",
+    ))?;
+    with_url(attrs, url, None)
+}
+
+/// Atributos de un secreto editado. El esquema de la app que lo creó se conserva siempre, y
+/// si algún atributo no se puede escribir como texto (tiene espacios), se dejan como estaban.
+pub fn edited_attributes(
+    entry: &Entry,
+    url: &str,
+    text: &str,
+) -> Result<BTreeMap<String, String>, Problem> {
+    let attrs = if entry.generic_attributes_text().is_some() {
+        parse_attributes(text).ok_or((
+            Field::Attributes,
+            "Los atributos deben ser clave=valor separados por espacios",
+        ))?
+    } else {
+        entry.generic_attributes()
+    };
+    let mut attrs = with_url(attrs, url, entry.target())?;
+    if let Some(schema) = entry.attributes.get(SCHEMA_KEY) {
+        attrs
+            .entry(SCHEMA_KEY.into())
+            .or_insert_with(|| schema.clone());
+    }
+    Ok(attrs)
 }
 
 /// Reserva de antemano para que al crecer no queden copias sin borrar.
@@ -79,6 +150,7 @@ impl App {
         let mut app = Self {
             store,
             check: system::check_password,
+            open: system::open,
             entries: Vec::new(),
             query: String::new(),
             view: View::Mine,
@@ -118,7 +190,7 @@ impl App {
             })
             .filter_map(|e| {
                 let mut text = format!("{} {}", e.label, e.collection);
-                for (k, v) in e.attributes.iter().filter(|(k, _)| *k != "xdg:schema") {
+                for (k, v) in e.attributes.iter().filter(|(k, _)| *k != SCHEMA_KEY) {
                     text.push_str(&format!(" {k}={v}"));
                 }
                 let score = pattern.score(Utf32Str::new(&text, &mut buf), &mut matcher)?;
@@ -177,9 +249,34 @@ impl App {
         }
     }
 
+    /// Abre la URL, IP o identificador del secreto actual. No pide contraseña: no toca el valor.
+    fn open_service(&mut self) {
+        let Some(entry) = self.current() else {
+            return;
+        };
+        self.message = match entry.target() {
+            None => "Este secreto no tiene url: pulsa e para añadirla".into(),
+            Some(target) => match system::service_url(target) {
+                None => format!("«{target}» no es una URL ni una IP que se pueda abrir"),
+                Some(url) => match (self.open)(&url) {
+                    Ok(()) => format!("Abriendo {url}"),
+                    Err(e) => format!("Error: {e}"),
+                },
+            },
+        };
+    }
+
     fn authorized(&mut self, action: Action) -> anyhow::Result<()> {
         match action {
-            Action::Edit => self.mode = Mode::Edit(buffer()),
+            Action::Edit => {
+                let Some(entry) = self.current() else {
+                    return Ok(());
+                };
+                let mut fields = [buffer(), buffer(), buffer()];
+                fields[0].push_str(entry.target().unwrap_or_default());
+                fields[1].push_str(&entry.generic_attributes_text().unwrap_or_default());
+                self.mode = Mode::Edit(fields, 0);
+            }
             Action::Delete => self.mode = Mode::ConfirmDelete,
             Action::Copy | Action::Reveal => {
                 let (Some(path), Some(store)) =
@@ -241,7 +338,10 @@ impl App {
                 KeyCode::Char(' ' | 'v') => self.ask(Action::Reveal),
                 KeyCode::Char('e') => self.ask(Action::Edit),
                 KeyCode::Char('d') => self.ask(Action::Delete),
-                KeyCode::Char('n') => self.mode = Mode::New([buffer(), buffer(), buffer()], 0),
+                KeyCode::Char('o') => self.open_service(),
+                KeyCode::Char('n') => {
+                    self.mode = Mode::New([buffer(), buffer(), buffer(), buffer()], 0)
+                }
                 KeyCode::Char('r') => self.reload(),
                 _ => {}
             },
@@ -289,21 +389,25 @@ impl App {
             },
             Mode::New(mut fields, mut at) => match code {
                 KeyCode::Esc => {}
-                KeyCode::Tab | KeyCode::Down => self.mode = Mode::New(fields, (at + 1) % 3),
-                KeyCode::BackTab | KeyCode::Up => self.mode = Mode::New(fields, (at + 2) % 3),
-                KeyCode::Enter if at < 2 => self.mode = Mode::New(fields, at + 1),
-                KeyCode::Enter => match parse_attributes(&fields[1]) {
-                    Some(attrs) if !fields[0].is_empty() && !fields[2].is_empty() => {
+                KeyCode::Tab | KeyCode::Down => self.mode = Mode::New(fields, (at + 1) % 4),
+                KeyCode::BackTab | KeyCode::Up => self.mode = Mode::New(fields, (at + 3) % 4),
+                KeyCode::Enter if at < 3 => self.mode = Mode::New(fields, at + 1),
+                KeyCode::Enter => match new_attributes(&fields[1], &fields[2]) {
+                    Ok(attrs) if !fields[0].is_empty() && !fields[3].is_empty() => {
                         if let Some(store) = &self.store {
-                            store.create(&fields[0], &attrs, &fields[2])?;
+                            store.create(&fields[0], &attrs, &fields[3])?;
                             self.message = "✔ Secreto creado".into();
                             self.reload();
                         }
                     }
-                    parsed => {
-                        self.message =
-                            "Faltan nombre o valor, o los atributos no son clave=valor".into();
-                        at = if parsed.is_none() { 1 } else { 0 };
+                    Ok(_) => {
+                        self.message = "Faltan el nombre o el valor".into();
+                        at = if fields[0].is_empty() { 0 } else { 3 };
+                        self.mode = Mode::New(fields, at);
+                    }
+                    Err((field, message)) => {
+                        self.message = message.into();
+                        at = if field == Field::Url { 1 } else { 2 };
                         self.mode = Mode::New(fields, at);
                     }
                 },
@@ -312,18 +416,45 @@ impl App {
                     self.mode = Mode::New(fields, at);
                 }
             },
-            Mode::Edit(mut value) => match code {
+            Mode::Edit(mut fields, mut at) => match code {
                 KeyCode::Esc => {}
-                KeyCode::Enter if !value.is_empty() => {
-                    if let (Some(store), Some(path)) = (&self.store, path) {
-                        store.set_secret(&path, &value)?;
-                        self.message = "✔ Valor actualizado".into();
-                        self.reload();
+                KeyCode::Tab | KeyCode::Down => self.mode = Mode::Edit(fields, (at + 1) % 3),
+                KeyCode::BackTab | KeyCode::Up => self.mode = Mode::Edit(fields, (at + 2) % 3),
+                KeyCode::Enter if at < 2 => self.mode = Mode::Edit(fields, at + 1),
+                KeyCode::Enter => {
+                    let Some(entry) = self.current().cloned() else {
+                        return Ok(());
+                    };
+                    match edited_attributes(&entry, &fields[0], &fields[1]) {
+                        Ok(attrs) => {
+                            let attrs_changed = attrs != entry.attributes;
+                            let value_changed = !fields[2].is_empty();
+                            if let Some(store) = &self.store {
+                                if attrs_changed {
+                                    store.set_attributes(&entry.path, &attrs)?;
+                                }
+                                if value_changed {
+                                    store.set_secret(&entry.path, &fields[2])?;
+                                }
+                            }
+                            self.message = match (attrs_changed, value_changed) {
+                                (false, false) => "Sin cambios".into(),
+                                (true, false) => "✔ Atributos actualizados".into(),
+                                (false, true) => "✔ Valor actualizado".into(),
+                                (true, true) => "✔ Atributos y valor actualizados".into(),
+                            };
+                            self.reload();
+                        }
+                        Err((field, message)) => {
+                            self.message = message.into();
+                            at = if field == Field::Url { 0 } else { 1 };
+                            self.mode = Mode::Edit(fields, at);
+                        }
                     }
                 }
                 _ => {
-                    type_into(&mut value, code);
-                    self.mode = Mode::Edit(value);
+                    type_into(&mut fields[at], code);
+                    self.mode = Mode::Edit(fields, at);
                 }
             },
             Mode::ConfirmDelete => {

@@ -5,6 +5,11 @@ use secret_service::blocking::{Item, SecretService};
 use std::collections::{BTreeMap, HashMap};
 use zeroize::Zeroizing;
 
+/// Atributo estándar con la URL, IP o identificador del servicio al que pertenece el secreto.
+pub const URL_KEY: &str = "url";
+/// Atributo con el que otras apps clasifican sus secretos; nunca se toca al editar.
+pub const SCHEMA_KEY: &str = "xdg:schema";
+
 /// Datos visibles de un secreto. Nunca incluye el valor.
 #[derive(Clone)]
 pub struct Entry {
@@ -16,6 +21,41 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// URL, IP o identificador del servicio, si el secreto lo tiene.
+    pub fn target(&self) -> Option<&str> {
+        self.attributes
+            .get(URL_KEY)
+            .map(String::as_str)
+            .filter(|t| !t.is_empty())
+    }
+
+    /// Atributos genéricos: todos menos la URL y el esquema.
+    pub fn generic_attributes(&self) -> BTreeMap<String, String> {
+        self.attributes
+            .iter()
+            .filter(|(k, _)| k.as_str() != URL_KEY && k.as_str() != SCHEMA_KEY)
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    }
+
+    /// Los atributos genéricos como `clave=valor` separados por espacios.
+    /// `None` si alguno no cabe en ese formato (espacios, valor vacío...): en ese caso
+    /// no se pueden editar como texto sin corromperlos.
+    pub fn generic_attributes_text(&self) -> Option<String> {
+        let generic = self.generic_attributes();
+        let fits = |s: &str| !s.is_empty() && !s.chars().any(char::is_whitespace);
+        generic
+            .iter()
+            .all(|(k, v)| fits(k) && fits(v) && !k.contains('='))
+            .then(|| {
+                generic
+                    .iter()
+                    .map(|(k, v)| format!("{k}={v}"))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+    }
+
     /// Secretos internos del escritorio y de las apps, no creados por el usuario.
     pub fn is_system(&self) -> bool {
         const INTERNAL: [&str; 5] = [
@@ -26,7 +66,7 @@ impl Entry {
             "org.gnome.RemoteDesktop",
         ];
         self.attributes
-            .get("xdg:schema")
+            .get(SCHEMA_KEY)
             .is_some_and(|s| INTERNAL.iter().any(|p| s.starts_with(p)))
     }
 }
@@ -103,6 +143,15 @@ impl Store {
 
     pub fn set_secret(&self, path: &str, secret: &str) -> Result<()> {
         self.with_item(path, |i| Ok(i.set_secret(secret.as_bytes(), "text/plain")?))
+    }
+
+    /// Sustituye todos los atributos del secreto (los que falten se borran).
+    pub fn set_attributes(&self, path: &str, attributes: &BTreeMap<String, String>) -> Result<()> {
+        let attrs: HashMap<&str, &str> = attributes
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
+        self.with_item(path, |i| Ok(i.set_attributes(attrs)?))
     }
 
     pub fn delete(&self, path: &str) -> Result<()> {

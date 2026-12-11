@@ -1,6 +1,6 @@
 [package]
 name = "lockbox"
-version = "0.1.0"
+version = "0.2.0"
 description = "TUI para el llavero de Linux (Secret Service)"
 repository = "https://github.com/CristianAlCubo/lockbox"
 license = "MIT"

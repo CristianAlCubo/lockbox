@@ -1,9 +1,11 @@
 //! Dibujo de la interfaz.
 use crate::app::{Action, App, Mode, TIMEOUT, View};
+use crate::store::URL_KEY;
+use crate::system;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Clear, List, ListState, Paragraph, Wrap};
 
 fn block(title: &str) -> Block<'_> {
@@ -76,7 +78,23 @@ pub fn draw(frame: &mut Frame, app: &App) {
         lines.push(Line::from(e.label.clone()).style(Style::new().add_modifier(Modifier::BOLD)));
         lines.push(Line::from(format!("Colección: {}", e.collection)));
         lines.push(Line::from(""));
-        for (k, v) in &e.attributes {
+        if let Some(target) = e.target() {
+            let hint = if system::service_url(target).is_some() {
+                "  (o abre)"
+            } else {
+                ""
+            };
+            lines.push(Line::from(vec![
+                Span::styled("Servicio: ", Style::new().fg(Color::Cyan)),
+                Span::styled(
+                    // Sin caracteres de control en la terminal.
+                    target.replace(|c: char| c.is_control(), "�"),
+                    Style::new().add_modifier(Modifier::UNDERLINED),
+                ),
+                Span::styled(hint, Style::new().fg(Color::DarkGray)),
+            ]));
+        }
+        for (k, v) in e.attributes.iter().filter(|(k, _)| k.as_str() != URL_KEY) {
             lines.push(Line::from(format!("{k} = {v}")));
         }
         lines.push(Line::from(""));
@@ -116,7 +134,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
         status,
     );
     frame.render_widget(
-        Paragraph::new("Enter/y copiar · espacio ver · n nuevo · e editar · d borrar · / buscar · r recargar · q salir")
+        Paragraph::new("Enter/y copiar · espacio ver · o abrir · n nuevo · e editar · d borrar · / buscar · q salir")
             .style(Style::new().fg(Color::DarkGray)),
         help,
     );
@@ -148,23 +166,41 @@ pub fn draw(frame: &mut Frame, app: &App) {
                 "Nuevo secreto",
                 vec![
                     Line::from(format!("{} Nombre:    {}", mark(0), f[0].as_str())),
-                    Line::from(format!("{} Atributos: {}", mark(1), f[1].as_str())),
+                    Line::from(format!("{} URL/IP/ID: {}", mark(1), f[1].as_str())),
+                    Line::from("             (atributo «url»; o lo abre)"),
+                    Line::from(format!("{} Atributos: {}", mark(2), f[2].as_str())),
                     Line::from("             (clave=valor separados por espacio)"),
-                    Line::from(format!("{} Valor:     {}", mark(2), dots(&f[2]))),
+                    Line::from(format!("{} Valor:     {}", mark(3), dots(&f[3]))),
                     Line::from(app.message.clone()),
                     Line::from("Tab cambiar · Enter en Valor guarda · Esc cancela"),
                 ],
             );
         }
-        Mode::Edit(value) => popup(
-            frame,
-            "Nuevo valor",
-            vec![
-                Line::from(label),
-                Line::from(format!("> {}▏", dots(value))),
-                Line::from("Enter guardar · Esc cancelar"),
-            ],
-        ),
+        Mode::Edit(f, at) => {
+            let mark = |i: usize| if i == *at { "▶" } else { " " };
+            let editable = app
+                .current()
+                .is_some_and(|e| e.generic_attributes_text().is_some());
+            let attrs = if editable {
+                f[1].as_str()
+            } else {
+                "(tienen espacios: no se editan aquí)"
+            };
+            popup(
+                frame,
+                "Editar",
+                vec![
+                    Line::from(label),
+                    Line::from(format!("{} URL/IP/ID: {}", mark(0), f[0].as_str())),
+                    Line::from(format!("{} Atributos: {attrs}", mark(1))),
+                    Line::from("             ⚠ otras apps lo buscan por sus atributos"),
+                    Line::from(format!("{} Valor:     {}", mark(2), dots(&f[2]))),
+                    Line::from("             (vacío = no cambiarlo)"),
+                    Line::from(app.message.clone()),
+                    Line::from("Tab cambiar · Enter en Valor guarda · Esc cancela"),
+                ],
+            );
+        }
         Mode::ConfirmDelete => popup(
             frame,
             "Borrar",

@@ -1,7 +1,8 @@
-use crate::app::{App, Mode, TIMEOUT, parse_attributes};
+use crate::app::{App, Field, Mode, TIMEOUT, edited_attributes, new_attributes, parse_attributes};
 use crate::store::{Entry, Store};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{Terminal, backend::TestBackend};
+use std::sync::Mutex;
 use std::time::Instant;
 
 fn press(app: &mut App, code: KeyCode) {
@@ -143,23 +144,182 @@ fn el_valor_visible_se_oculta_con_una_tecla_o_al_caducar() {
     assert!(app.revealed.is_none());
 }
 
+fn type_text(app: &mut App, text: &str) {
+    text.chars().for_each(|c| press(app, KeyCode::Char(c)));
+}
+
 #[test]
 fn el_formulario_nuevo_oculta_el_valor_y_valida_atributos() {
     let mut app = fake();
     press(&mut app, KeyCode::Char('n'));
-    for (text, key) in [
-        ("nombre", KeyCode::Tab),
-        ("suelto", KeyCode::Tab),
-        ("zzqq", KeyCode::Enter),
-    ] {
-        text.chars().for_each(|c| press(&mut app, KeyCode::Char(c)));
-        if text != "zzqq" {
-            press(&mut app, key);
-        }
-    }
+    type_text(&mut app, "nombre");
+    press(&mut app, KeyCode::Tab);
+    type_text(&mut app, "https://x.dev");
+    press(&mut app, KeyCode::Tab);
+    type_text(&mut app, "suelto");
+    press(&mut app, KeyCode::Tab);
+    type_text(&mut app, "zzqq");
     assert!(!screen(&app).contains("zzqq"));
+    // Los atributos no son clave=valor: vuelve al campo de atributos.
     press(&mut app, KeyCode::Enter);
+    assert!(matches!(app.mode, Mode::New(_, 2)));
+}
+
+#[test]
+fn el_formulario_nuevo_rechaza_url_con_espacios_y_url_duplicada() {
+    let mut app = fake();
+    press(&mut app, KeyCode::Char('n'));
+    press(&mut app, KeyCode::Tab);
+    type_text(&mut app, "dos palabras");
+    for _ in 0..3 {
+        press(&mut app, KeyCode::Enter);
+    }
     assert!(matches!(app.mode, Mode::New(_, 1)));
+
+    assert_eq!(
+        new_attributes("https://a.com", "url=https://b.com")
+            .unwrap_err()
+            .0,
+        Field::Attributes
+    );
+    let attrs = new_attributes("  192.168.1.5:8080 ", "env=prod").unwrap();
+    assert_eq!(attrs["url"], "192.168.1.5:8080");
+    assert_eq!(attrs["env"], "prod");
+    assert!(new_attributes("", "").unwrap().is_empty());
+}
+
+#[test]
+fn editar_precarga_la_url_y_los_atributos_y_conserva_el_esquema() {
+    let mut app = fake();
+    app.entries[0].attributes.extend([
+        ("url".into(), "github.com".into()),
+        ("env".into(), "prod".into()),
+        ("xdg:schema".into(), "org.remmina.Password".into()),
+    ]);
+    press(&mut app, KeyCode::Char('e'));
+    press(&mut app, KeyCode::Char('o'));
+    press(&mut app, KeyCode::Char('k'));
+    press(&mut app, KeyCode::Enter);
+    let Mode::Edit(fields, 0) = &app.mode else {
+        panic!("debía abrir el editor");
+    };
+    assert_eq!(fields[0].as_str(), "github.com");
+    assert_eq!(fields[1].as_str(), "env=prod");
+    assert!(fields[2].is_empty());
+
+    let entry = &app.entries[0];
+    let attrs = edited_attributes(entry, "ssh://host", "env=dev tier=1").unwrap();
+    assert_eq!(attrs["url"], "ssh://host");
+    assert_eq!(attrs["tier"], "1");
+    assert_eq!(
+        attrs["xdg:schema"], "org.remmina.Password",
+        "no se pierde el esquema"
+    );
+    // Vaciar la URL la quita.
+    assert!(
+        !edited_attributes(entry, "", "env=prod")
+            .unwrap()
+            .contains_key("url")
+    );
+}
+
+#[test]
+fn atributos_con_espacios_se_dejan_como_estan() {
+    let mut entry = fake().entries.remove(0);
+    entry.attributes.extend([
+        ("nombre".into(), "mi servidor".into()),
+        ("url".into(), "con espacios".into()),
+    ]);
+    assert!(entry.generic_attributes_text().is_none());
+    // El texto escrito se ignora; la URL sin tocar se acepta aunque tenga espacios.
+    let attrs = edited_attributes(&entry, "con espacios", "otra=cosa").unwrap();
+    assert_eq!(attrs, entry.attributes);
+    // Pero una URL nueva con espacios no.
+    assert!(edited_attributes(&entry, "nueva con espacios", "").is_err());
+}
+
+static OPENED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+#[test]
+fn la_tecla_o_abre_la_url_del_secreto_sin_pedir_contrasena() {
+    let mut app = fake();
+    app.open = |url| {
+        OPENED.lock().unwrap().push(url.to_string());
+        Ok(())
+    };
+    press(&mut app, KeyCode::Char('o'));
+    assert!(app.message.contains("no tiene url"));
+
+    app.entries[0]
+        .attributes
+        .insert("url".into(), "mi-servicio".into());
+    press(&mut app, KeyCode::Char('o'));
+    assert!(app.message.contains("no es una URL"));
+
+    app.entries[0]
+        .attributes
+        .insert("url".into(), "192.168.1.5:3000/panel".into());
+    press(&mut app, KeyCode::Char('o'));
+    assert!(matches!(app.mode, Mode::List));
+    assert_eq!(*OPENED.lock().unwrap(), ["http://192.168.1.5:3000/panel"]);
+}
+
+#[test]
+fn el_detalle_muestra_la_url_aparte() {
+    let mut app = fake();
+    assert!(!screen(&app).contains("Servicio"));
+    app.entries[0]
+        .attributes
+        .insert("url".into(), "github.com".into());
+    app.entries[0]
+        .attributes
+        .insert("env".into(), "prod".into());
+    let screen = screen(&app);
+    assert!(screen.contains("Servicio: github.com"));
+    assert!(screen.contains("env = prod"));
+    assert!(!screen.contains("url = "));
+}
+
+#[test]
+fn interpreta_la_url_ip_o_identificador() {
+    use crate::system::service_url;
+    for (given, expected) in [
+        ("https://github.com/login", Some("https://github.com/login")),
+        ("HTTP://Router.local/", Some("HTTP://Router.local/")),
+        ("ssh://root@10.0.0.2", Some("ssh://root@10.0.0.2")),
+        ("github.com", Some("https://github.com")),
+        (
+            "github.com/login?a=b#x",
+            Some("https://github.com/login?a=b#x"),
+        ),
+        (
+            "app.example.io:8443/x",
+            Some("https://app.example.io:8443/x"),
+        ),
+        ("192.168.1.5", Some("http://192.168.1.5")),
+        (
+            "192.168.1.5:8080/panel",
+            Some("http://192.168.1.5:8080/panel"),
+        ),
+        ("localhost:3000", Some("http://localhost:3000")),
+        ("[::1]:8080/x", Some("http://[::1]:8080/x")),
+        ("  github.com  ", Some("https://github.com")),
+        // No se abren:
+        ("mi-servicio", None),
+        ("AWS producción", None),
+        ("", None),
+        ("file:///etc/passwd", None),
+        ("javascript:alert(1)", None),
+        ("-oProxyCommand=x", None),
+        ("1.2.3", None),
+        ("host:abc", None),
+        ("host.com:99999999", None),
+        ("::1", None),
+        ("https://", None),
+        ("a.com\nb.com", None),
+    ] {
+        assert_eq!(service_url(given).as_deref(), expected, "{given:?}");
+    }
 }
 
 #[test]
@@ -201,8 +361,23 @@ fn ciclo_en_llavero_real() {
     let updated = store
         .set_secret(&path, "dos")
         .and_then(|_| store.secret(&path));
+    // Atributos: la URL estándar y un genérico, sin perder el que ya tenía.
+    let mut attrs = parse_attributes(&format!("lockbox_test={id} env=prod")).unwrap();
+    attrs.insert("url".into(), "https://example.com/login".into());
+    store.set_attributes(&path, &attrs).unwrap();
+    let entry = store
+        .list()
+        .unwrap()
+        .into_iter()
+        .find(|e| e.label == id)
+        .unwrap();
     store.delete(&path).unwrap();
     assert_eq!(first.unwrap().as_slice(), b"uno");
     assert_eq!(updated.unwrap().as_slice(), b"dos");
+    // El llavero añade por su cuenta `xdg:schema`; lo demás debe quedar tal cual.
+    let mut stored = entry.attributes.clone();
+    stored.remove("xdg:schema");
+    assert_eq!(stored, attrs);
+    assert_eq!(entry.target(), Some("https://example.com/login"));
     assert!(store.list().unwrap().iter().all(|e| e.label != id));
 }

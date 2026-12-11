@@ -24,6 +24,8 @@ administra tus secretos sin recordar atributos ni comandos.
 - 🙈 **Oculto por defecto:** el valor se lee solo cuando lo pides.
 - 🧹 **Sin ruido:** tus secretos aparte de los internos del sistema.
 - 🔎 **Búsqueda difusa** por nombre, colección o atributos.
+- 🌐 **Abre el servicio:** guarda la URL, IP o identificador en el atributo estándar `url` y ábrelo con `o`.
+- 🏷️ **Atributos genéricos:** añade y edita tus propios `clave=valor` en cada secreto.
 - ⏱️ **Limpieza automática:** portapapeles y valor visible duran 30 segundos.
 
 <div align="center">
@@ -37,7 +39,7 @@ administra tus secretos sin recordar atributos ni comandos.
 ## 📦 Instalación
 
 Requiere Linux x86_64 con Wayland, un servicio de llavero (por ejemplo GNOME Keyring),
-`wl-clipboard` y `unix_chkpwd` (parte de PAM).
+`wl-clipboard`, `xdg-utils` (para `o`) y `unix_chkpwd` (parte de PAM).
 
 Descarga el `.tar.gz` y su `.sha256` desde
 [Releases](https://github.com/CristianAlCubo/lockbox/releases/latest) y ejecuta:
@@ -62,9 +64,30 @@ cargo install --locked --git https://github.com/CristianAlCubo/lockbox
 | `/` | Buscar (`Enter` fija el filtro, `Esc` lo borra) |
 | `Enter` / `y` / `c` | Copiar |
 | `espacio` / `v` | Ver |
+| `o` | Abrir la `url` del secreto (no pide contraseña) |
 | `n` / `e` / `d` | Nuevo / editar / borrar |
 | `Tab` | Cambiar vista: Míos, Sistema, Todos |
 | `r` / `q` | Recargar / salir |
+
+## 🏷️ URL y atributos
+
+Cada secreto tiene un nombre, un valor y atributos `clave=valor`. Al crear (`n`) o editar
+(`e`) hay dos campos distintos:
+
+- **URL/IP/ID:** se guarda como el atributo estándar `url`. Con `o` se abre con
+  `xdg-open`: una URL con esquema se respeta (`https`, `http`, `ssh`, `sftp`, `ftp`, `vnc`,
+  `rdp`); una IP o `localhost` usa `http://`; un dominio usa `https://`
+  (`github.com/login`, `192.168.1.5:8080`). Un identificador cualquiera (`mi-servicio`) se
+  guarda y se busca, pero no se abre.
+- **Atributos:** los que quieras, `clave=valor` separados por espacios (`env=prod tier=1`).
+
+Al editar, el valor vacío significa «no cambiarlo». El esquema (`xdg:schema`) de la
+aplicación que creó el secreto se conserva siempre.
+
+> [!WARNING]
+> Otras aplicaciones buscan sus secretos **por sus atributos**. Cambiar o quitar los de un
+> secreto que no creaste con lockbox puede impedir que esa aplicación lo encuentre. Si algún
+> atributo tiene espacios, lockbox no lo edita como texto para no corromperlo.
 
 ## 🛠️ Desarrollo
 
