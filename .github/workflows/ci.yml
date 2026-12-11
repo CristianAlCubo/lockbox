@@ -21,6 +21,9 @@ jobs:
         run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
       - name: Dependencias de prueba
         run: sudo apt-get update && sudo apt-get install -y gnome-keyring dbus
+      - name: Changelog
+        # La versión de Cargo.toml debe tener su sección en CHANGELOG.md.
+        run: bash .github/scripts/release-notes.sh "$(cargo pkgid | sed 's/.*[#@]//')" > /dev/null
       - name: Formato
         run: cargo fmt --check
       - name: Clippy
@@ -53,6 +56,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
         with:
           name: lockbox
@@ -63,8 +69,16 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           # La primera build de una versión es vX.Y.Z; las siguientes, vX.Y.Z-build.N.
-          tag="v$(cat dist/VERSION)"
+          version=$(cat dist/VERSION)
+          tag="v$version"
           if gh release view "$tag" >/dev/null 2>&1; then
             tag="$tag-build.$GITHUB_RUN_NUMBER"
           fi
-          gh release create "$tag" dist/*.tar.gz dist/*.sha256 --target "$GITHUB_SHA" --title "$tag" --generate-notes
+          # Las notas son la sección de esta versión en CHANGELOG.md.
+          {
+            if [ "$tag" != "v$version" ]; then
+              printf 'Build adicional de la versión %s.\n\n' "$version"
+            fi
+            bash .github/scripts/release-notes.sh "$version"
+          } > notes.md
+          gh release create "$tag" dist/*.tar.gz dist/*.sha256 --target "$GITHUB_SHA" --title "$tag" --notes-file notes.md

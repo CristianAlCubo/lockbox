@@ -89,6 +89,11 @@ aplicación que creó el secreto se conserva siempre.
 > secreto que no creaste con lockbox puede impedir que esa aplicación lo encuentre. Si algún
 > atributo tiene espacios, lockbox no lo edita como texto para no corromperlo.
 
+## 📝 Cambios
+
+Lo que cambia de una versión a otra está en el [CHANGELOG](CHANGELOG.md), y cada
+[release](https://github.com/CristianAlCubo/lockbox/releases) muestra las notas de su versión.
+
 ## 🛠️ Desarrollo
 
 ```sh
@@ -98,6 +103,12 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 Cada push a `main` que pasa las pruebas publica una release.
+
+Cada cambio notable se anota en `CHANGELOG.md`, bajo `Unreleased` y en el formato de
+[Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). Al subir la versión, esa
+sección se pasa a `## [X.Y.Z] - AAAA-MM-DD` y se añaden sus enlaces al final. El CI falla
+si la versión de `Cargo.toml` no tiene su sección, y las notas de la release salen de ella
+(`.github/scripts/release-notes.sh X.Y.Z` las muestra en local).
 
 ## 📄 Licencia
 
